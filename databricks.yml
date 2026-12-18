@@ -1,0 +1,54 @@
+# =============================================================================
+# Databricks Asset Bundle, Viewo Telecom Real-Time Network & AI Command Center
+# Deploys: the SQL build job (bronze→gold→optimize→validate), the explainer
+# notebook, and the Streamlit Databricks App, all to profile `DEFAULT`.
+#
+#   databricks bundle validate --profile DEFAULT
+#   databricks bundle deploy   --profile DEFAULT -t demo
+#   databricks bundle run viewo_rt_build --profile DEFAULT -t demo
+# =============================================================================
+bundle:
+  name: viewo-command-center
+
+variables:
+  catalog:
+    description: Unity Catalog for the demo.
+    default: viewo_demo
+  schema:
+    description: Schema for the demo.
+    default: viewo
+  volume:
+    description: Raw landing volume.
+    default: raw_landing
+  warehouse_id:
+    description: real-time warehouse (Small), used by the app and the validate task.
+    default: "<real-time-warehouse-id>"
+  prep_warehouse_id:
+    description: Standard serverless warehouse for prep (bronze/gold/optimize).
+    default: "<serverless-warehouse-id>"
+
+# Only sync what the workspace needs (app code, notebooks, sql).
+sync:
+  include:
+    - app/**
+    - notebooks/**
+    - sql/**
+    - config/**
+    - bundle/sql_job/**
+  exclude:
+    - data_gen/output/**
+    - "**/__pycache__/**"
+    - benchmarks/runs/**
+
+include:
+  - bundle/resources/*.yml
+
+targets:
+  demo:
+    default: true
+    workspace:
+      host: https://<your-workspace-host>
+      # Deploy all synced code (app, notebooks, sql) under this exact path.
+      root_path: /Workspace/Users/you@example.com/viewo
+    # warehouse_id is resolved by scripts/deploy.py (it edits the target var) so
+    # you don't have to hand-edit this file; you can also set it here directly.

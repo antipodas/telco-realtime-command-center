@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Generated synthetic data (regenerate with data_gen/generate.py)
+data_gen/output/
+*.parquet
+
+# Benchmark artifacts (kept selectively; raw runs ignored)
+benchmarks/runs/
+
+# Databricks bundle and CLI state
+.databricks/
+bundle/.databricks/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,178 @@
+# =============================================================================
+# Viewo Telecom Real-Time Network & AI Command Center, Central Demo Configuration
+# =============================================================================
+# Single source of truth. Every component (data generator, SQL templating,
+# benchmark harness, app, deploy scripts) reads from here so there is exactly
+# one place to change catalog names, scale, or the Databricks profile.
+#
+# Audience: Viewo Telecom executive team, network engineers AND AI/Data leaders.
+# The demo positions Databricks + real-time lakehouse / real-time lakehouse for low-latency,
+# read-heavy real-time network + subscriber intelligence. All data is 100%
+# SYNTHETIC, only the commercial brand labels (Viewo Fusion, Viewo Mobile, etc.) are the
+# group's. No real Viewo Telecom data is used.
+# -----------------------------------------------------------------------------
+
+# --- Databricks target -------------------------------------------------------
+databricks:
+  # The CLI/SDK profile. EVERY Databricks action targets this profile.
+  profile: DEFAULT
+  host: https://<your-workspace-host>
+  # Unity Catalog managed objects (no external tables).
+  catalog: viewo_demo
+  schema: viewo
+  # Default serving warehouse the app opens on. Set to the STANDARD serverless
+  # DBSQL warehouse so the demo starts on the "normal" warehouse; the sidebar
+  # selector lets the presenter switch to real-time warehouse (Small) live.
+  warehouse_id: "<serverless-warehouse-id>"   # Serverless Starter (DBSQL), demo start
+  warehouse_name_hint: "Serverless Starter (DBSQL)"
+  # PREP warehouse: a STANDARD serverless DBSQL warehouse used for data prep
+  # (bronze/gold CTAS, OPTIMIZE, ANALYZE). real-time lakehouse warehouses are read-
+  # optimized and reject COPY INTO/TRUNCATE/OPTIMIZE, so prep must run here.
+  prep_warehouse_id: "<serverless-warehouse-id>"   # Serverless Starter Warehouse
+  # Skip CREATE CATALOG (set true when the catalog already exists / you lack
+  # CREATE CATALOG on the metastore, as with viewo_demo).
+  catalog_exists: true
+
+# --- Warehouses shown/benchmarked in the demo --------------------------------
+# The benchmark compares two warehouses so the audience sees a clean head-to-head:
+# a STANDARD serverless DBSQL warehouse vs real-time warehouse (Small).
+# Order = intended left-to-right story in the Performance Proof page.
+warehouses:
+  - id: "<serverless-warehouse-id>"
+    name: "Serverless Starter (DBSQL)"
+    size: "Small"
+    engine: "DBSQL"
+    role: "baseline"     # standard serverless SQL, the comparison baseline
+  - id: "<real-time-warehouse-id>"
+    name: "real-time warehouse (Small)"
+    size: "Small"
+    engine: "real-time lakehouse"
+    role: "serving"      # the app's default low-latency real-time serving warehouse
+
+# --- UC Volume for staging raw synthetic data --------------------------------
+volume:
+  name: raw_landing            # /Volumes/<catalog>/<schema>/raw_landing
+
+# --- Commercial brand / product family model (Viewo Telecom group brands) -------
+# Real Viewo Telecom group commercial brands for the demo, mapped onto the
+# pipeline's stable brand codes (codes are used as keys in the gold tables +
+# storyline). The underlying data is still 100% SYNTHETIC, only the brand
+# labels are Viewo Telecom's. These represent the go-to-market portfolio the
+# subscriber base is distributed across.
+brands:
+  - code: FUSION      # -> Viewo Fusion (convergent flagship: mobile+fibre+TV)
+    name: "Viewo Fusion"
+    weight: 0.40
+    price_index: 1.35        # ARPU index vs baseline
+    segment: "convergent"
+  - code: MOVIL       # -> Viewo (mobile-only B2C postpaid)
+    name: "Viewo Mobile"
+    weight: 0.24
+    price_index: 0.85
+    segment: "mobile"
+  - code: GO          # -> Viewo Go (digital value brand)
+    name: "Viewo Go"
+    weight: 0.13
+    price_index: 0.62
+    segment: "mobile"
+  - code: PREPAY          # -> Viewo Prepay (prepaid)
+    name: "Viewo Prepay"
+    weight: 0.09
+    price_index: 0.40
+    segment: "prepaid"
+  - code: EMPRESAS    # -> Viewo Business (B2B connectivity + cloud)
+    name: "Viewo Business"
+    weight: 0.10
+    price_index: 2.10
+    segment: "b2b"
+  - code: IOT         # -> Viewo Telecom IoT (B2B IoT connectivity)
+    name: "Viewo Telecom IoT"
+    weight: 0.04
+    price_index: 0.55
+    segment: "iot"
+
+# --- Geography: regions -> countries -> representative cities ----------------
+# Viewo Telecom's core footprint (Spain + Latam + Germany/UK).
+geography:
+  - region: "España"
+    countries:
+      ES: ["Madrid", "Barcelona", "Valencia", "Sevilla", "Bilbao", "Málaga", "A Coruña"]
+  - region: "Latam Norte"
+    countries:
+      MX: ["Ciudad de México", "Guadalajara", "Monterrey"]
+      CO: ["Bogotá", "Medellín"]
+      PE: ["Lima"]
+  - region: "Latam Sur"
+    countries:
+      AR: ["Buenos Aires", "Córdoba"]
+      CL: ["Santiago"]
+      UY: ["Montevideo"]
+  - region: "Brasil"
+    countries:
+      BR: ["São Paulo", "Rio de Janeiro", "Belo Horizonte", "Brasília"]
+  - region: "Europa"
+    countries:
+      DE: ["Berlin", "München", "Hamburg"]
+      GB: ["London", "Manchester"]
+
+# --- Scale profiles: pick one via --scale on the generator -------------------
+# Row counts are approximate targets. "showcase" is the deployed dataset.
+# NOTE: for telco, the headline fact table is the CDR / usage stream
+# (sessions), which is naturally huge, this is what makes the real-time vs DBSQL
+# latency gap on selective scans dramatic.
+scales:
+  small:
+    subscribers: 40000
+    network_sites: 400
+    days_history: 30
+    activity_events: 250000
+    usage_rows: 400000
+    health_snapshots_per_site: 8
+  demo:
+    subscribers: 200000
+    network_sites: 1500
+    days_history: 45
+    activity_events: 1500000
+    usage_rows: 2500000
+    health_snapshots_per_site: 12
+  showcase:
+    # Mid scale (~13M CDR/usage rows after diurnal shaping) so heavy scans are
+    # big enough to reveal DBSQL vs real-time warehouse (Small) on single queries, yet still
+    # builds in a few minutes. This is the deployed demo's dataset.
+    subscribers: 600000
+    network_sites: 3200
+    days_history: 60
+    activity_events: 9000000
+    usage_rows: 13000000
+    health_snapshots_per_site: 16
+  large:
+    subscribers: 1200000
+    network_sites: 6000
+    days_history: 90
+    activity_events: 12000000
+    usage_rows: 20000000
+    health_snapshots_per_site: 20
+
+default_scale: showcase
+
+# --- AI copilot / analyst ----------------------------------------------------
+copilot:
+  # Foundation Model API endpoint used for NL->SQL and narrative summaries.
+  # Databricks-hosted; no external paid service. Falls back to a deterministic
+  # rules engine if the endpoint is unreachable (see app/lib/copilot.py).
+  model_endpoint: "databricks-claude-sonnet-4"
+  fallback_model_endpoint: "databricks-meta-llama-3-3-70b-instruct"
+
+# --- Storyline anchor -------------------------------------------------------
+# The demo's "now". Data is generated relative to this so the storyline events
+# always land in the last ~15 min / last day windows regardless of real clock.
+storyline:
+  anchor_is_now: true          # generator uses current UTC as the anchor
+  # A network congestion / demand surge on the flagship convergent brand.
+  spike_brand: FUSION
+  spike_region: "España"
+  spike_service: "Data"        # data-traffic surge (streaming/5G)
+  # Localized network degradation (cells at capacity / high latency).
+  degradation_region: "Latam Norte"
+  # A service-operations disruption (mass provisioning backlog / outage).
+  service_disruption_region: "Brasil"

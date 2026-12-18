@@ -1,0 +1,34 @@
+# Databricks App manifest for the Viewo Telecom Network & AI Command Center.
+# The SQL warehouse is attached as an app RESOURCE (see databricks.yml),
+# which injects the warehouse id + an OAuth token for the app's service
+# principal. config/loader.py + app/lib/db.py pick these up.
+#
+# The CORS/XSRF flags are REQUIRED for Streamlit behind the Databricks Apps
+# proxy, without them the proxy returns 502 ("App Not Available") even though
+# Streamlit starts fine.
+command:
+  - "streamlit"
+  - "run"
+  - "app.py"
+  - "--server.port"
+  - "8000"
+  - "--server.address"
+  - "0.0.0.0"
+  - "--server.enableCORS"
+  - "false"
+  - "--server.enableXsrfProtection"
+  - "false"
+  - "--server.headless"
+  - "true"
+
+env:
+  - name: RT_CATALOG
+    value: "viewo_demo"
+  - name: RT_SCHEMA
+    value: "viewo"
+  # The SQL warehouse attached as the app resource named 'sql-warehouse' exposes
+  # its id here. If the platform's injected env-var name differs, app/lib/db.py
+  # falls back to discovering the warehouse via the SDK using the app service
+  # principal's injected DATABRICKS_HOST + OAuth token, so serving works either way.
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: "sql-warehouse"

@@ -1,0 +1,11 @@
+# Databricks App runtime dependencies (installed by the Apps platform).
+# Pin >=1.44 so st.navigation supports section grouping (the deployed default
+# 1.38.0 lacks some kwargs). The code avoids version-specific kwargs anyway.
+streamlit>=1.44
+plotly>=5.22
+pandas>=2.1
+pyyaml>=6.0
+numpy>=1.26
+databricks-sql-connector>=3.4
+databricks-sdk>=0.29
+openai>=1.40

@@ -1,0 +1,43 @@
+# SQL build pipeline job: bronze -> gold -> optimize -> validate.
+# The task files in bundle/sql_job/ are STATIC, fully-rendered SQL (concrete
+# catalog/schema/volume) produced by `scripts/deploy.py` (which runs
+# `scripts/render_job_sql.py`) right before `bundle deploy`. This avoids fragile
+# SQL-parameter-marker semantics inside COPY INTO string literals and keeps the
+# job path byte-for-byte identical to the CLI path.
+resources:
+  jobs:
+    viewo_rt_build:
+      name: "Viewo Telecom Network & AI Command Center: Build Serving Layer"
+      tags:
+        demo: viewo_command_center
+        product: real_time_lakehouse
+      # Prep tasks (bronze/gold/optimize) run on the STANDARD serverless prep
+      # warehouse, real-time lakehouse rejects write/load ops. Validate runs on the
+      # real-time serving warehouse to prove the read path works end-to-end.
+      tasks:
+        - task_key: bronze_load
+          sql_task:
+            warehouse_id: ${var.prep_warehouse_id}
+            file:
+              path: ../sql_job/02_bronze_tables.sql
+        - task_key: gold_serving
+          depends_on:
+            - task_key: bronze_load
+          sql_task:
+            warehouse_id: ${var.prep_warehouse_id}
+            file:
+              path: ../sql_job/03_gold_serving.sql
+        - task_key: optimize
+          depends_on:
+            - task_key: gold_serving
+          sql_task:
+            warehouse_id: ${var.prep_warehouse_id}
+            file:
+              path: ../sql_job/04_optimize.sql
+        - task_key: validate
+          depends_on:
+            - task_key: optimize
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ../sql_job/05_validate.sql
