@@ -64,15 +64,16 @@ Why the pieces are there:
 - **Unity Catalog managed tables** hold the bronze and gold layers, so access is governed
   by grants and lineage is visible in one place. The app's service principal gets only
   `USE SCHEMA`, `SELECT` and the two `MODIFY` grants it needs.
-- **Two warehouse classes.** In this deployment the real-time serving warehouse rejects
-  write and load statements (`COPY INTO`, `TRUNCATE`, `OPTIMIZE`), so preparation runs on
-  a standard serverless SQL warehouse and the app reads from the serving one. The app
-  also writes its interaction log, so that log stays on the standard warehouse too.
-- **SDK Statement Execution API** is the read path from the app. The Thrift-based
-  connector did not work against the serving warehouse in our tests, so the app uses the
-  SDK instead.
+- **Two warehouse roles.** Preparation (CTAS, `OPTIMIZE`, `ANALYZE`, grants, run-log
+  writes) runs on a standard serverless SQL warehouse (`RT_PREP_WAREHOUSE_ID`). The app
+  and the validation read from the serving warehouse (`RT_WAREHOUSE_ID`). The app's
+  service principal gets `CAN_USE` on both. The original design targeted a read-optimised
+  "real-time" warehouse class for serving; that class was not available in the workspace
+  used to verify this repo, so the verified setup uses a serverless 2X-Small warehouse.
+- **SDK Statement Execution API** is the read path from the app (`RT_SQL_BACKEND=sdk`,
+  the default). The Thrift-based connector is available with `RT_SQL_BACKEND=thrift`.
 - **Liquid clustering and `OPTIMIZE`** on the gold tables keep selective scans cheap, which
-  is where the latency difference between the two warehouse classes is most visible.
+  is where the latency difference between the two warehouse roles is most visible.
 - **Databricks Apps** runs the UI under the workspace's SSO, with the warehouse attached as
   an app resource so the service principal gets credentials without any secret in code.
 - **Databricks Foundation Model API** serves the AI analyst. If the endpoint is unavailable,
@@ -101,63 +102,123 @@ databricks.yml    Databricks Asset Bundle definition
 
 ## Prerequisites
 
-- Databricks CLI (a recent version with `bundle` and `apps` commands)
-- Python 3.10 or later
-- Terraform, if your CLI cannot download one (`scripts/deploy.py` detects a local copy)
-- A workspace with Unity Catalog, where you can create a schema in a catalog
-- One standard serverless SQL warehouse (for preparation) and one real-time serving
-  warehouse (for the app and the benchmark). Either works for a first run; the
-  benchmark only makes sense with both.
+Verified against: Databricks CLI v1.20.0, Python 3.11, an Azure workspace with Unity
+Catalog, Databricks Apps and Foundation Model API serving enabled.
 
-Authenticate the CLI profile once:
+- **Databricks CLI** with the `bundle`, `apps` and `warehouses` commands (verified with v1.20.0).
+  Check with `databricks --version`.
+- **Python 3.10+** (3.11 verified). If `bundle deploy` cannot download Terraform, install
+  Terraform locally; `scripts/deploy.py` picks it up from your PATH.
+- **Unity Catalog**: permission to create a catalog (`CREATE CATALOG`), or an existing
+  catalog you own (set `RT_CATALOG`).
+- **Two SQL warehouses**: one standard serverless warehouse for preparation (the
+  "Serverless Starter Warehouse" in most workspaces works) and one serverless warehouse
+  for serving. The smallest serverless size (2X-Small) is enough for the demo.
+- **Foundation Model API** endpoint `databricks-claude-sonnet-4-5` (and the fallback
+  `databricks-meta-llama-3-3-70b-instruct`). Check with
+  `databricks serving-endpoints list`. You can change both in `config/demo.yaml`.
+- **Databricks Apps** enabled in the workspace.
 
-```bash
-databricks auth login --profile DEFAULT
-databricks current-user me --profile DEFAULT
-```
-
-## Deploy
-
-Everything reads from [`config/demo.yaml`](config/demo.yaml) and the environment. Set
-your own values first:
-
-| Setting | Where | Placeholder to replace |
-|---------|-------|------------------------|
-| Workspace URL | `databricks.yml` (`targets.demo.workspace.host`), `config/demo.yaml` | `<your-workspace-host>` |
-| Workspace folder | `databricks.yml` (`root_path`) | `you@example.com` |
-| Catalog and schema | `config/demo.yaml`, or env `RT_CATALOG` / `RT_SCHEMA` | `viewo_demo.viewo` |
-| Preparation warehouse | `config/demo.yaml` (`prep_warehouse_id`) | `<serverless-warehouse-id>` |
-| Serving warehouse | `config/demo.yaml` (`warehouse_id`, `warehouses[]`) | `<real-time-warehouse-id>` |
-
-Placeholders that are still unset are ignored, so the scripts fall back to the
-environment variables (`RT_WAREHOUSE_ID`) or to an automatic serverless pick. List the
-warehouses in your workspace with `python scripts/list_warehouses.py`.
-
-Then:
+Authenticate a CLI profile once (opens a browser):
 
 ```bash
-./scripts/setup.sh showcase          # Python env, synthetic data, schema and volume, upload
-./scripts/deploy.sh                  # bundle deploy (build job and app), then build the gold layer
-databricks bundle run viewo_command_center -t demo   # start the app
-./scripts/validate.sh                # check the gold tables and the storyline
+databricks auth login --profile <your-profile>
+databricks current-user me --profile <your-profile>
 ```
 
-Two things the scripts cannot do for you:
+## Deploy (verified run order)
 
-1. **Grant the app's service principal access.** The app runs as its own principal, which
-   has no access to the new schema by default, so its first requests fail with
-   `INSUFFICIENT_PERMISSIONS`. Get the principal ID with
-   `databricks apps get viewo-command-center`, then grant `USE SCHEMA` and `SELECT` on
-   the schema, and `MODIFY` on `engine_run_log` and `g_usage_enriched`. The exact
-   statements are in [`DEPLOY.md`](DEPLOY.md).
-2. **Warm the serving warehouse** before a live session. Serverless warehouses stop after
-   a few idle minutes, and a cold start distorts the latency comparison.
+Nothing workspace-specific is committed. Every workspace value comes from environment
+variables, which you can keep in a gitignored `.env` (copy [`.env.example`](.env.example)).
 
-To run the app locally against your workspace instead, use `./run_demo.sh`
-(http://localhost:8501).
+1. **Set your values** (use the names from `databricks warehouses list --profile <your-profile>`):
 
-Benchmark the two warehouses with `python scripts/benchmark.py --compare`. The Performance
-proof page reads the stored result, so it never shows numbers you have not measured.
+   ```bash
+   export RT_PROFILE=<your-profile>                 # the CLI profile from above
+   export DATABRICKS_CONFIG_PROFILE=$RT_PROFILE     # the CLI picks it up too
+   export RT_PREP_WAREHOUSE_ID=<prep-warehouse-id>  # standard serverless (prep)
+   export RT_WAREHOUSE_ID=<serving-warehouse-id>    # serverless, serves the app
+   # Optional: RT_CATALOG (default telco_rt_demo), RT_SCHEMA (default telco_rt)
+   ```
+
+   `python scripts/list_warehouses.py` prints the ids and their states.
+
+2. **Create the catalog, schema, volume and synthetic data, then upload it.**
+
+   ```bash
+   ./scripts/setup.sh small       # ~1 minute; use `showcase` for the full demo dataset
+   ```
+
+   `setup.sh` creates a Python virtualenv, creates the catalog if it does not exist,
+   runs `sql/01_setup.sql`, generates the data locally and uploads it to the volume.
+
+3. **Deploy the bundle, build the gold layer, grant the app access and start the app.**
+
+   ```bash
+   ./scripts/deploy.sh            # bundle deploy, build job (~2 min), grants, app start (~2 min)
+   ```
+
+   The build job `telco-rt-build-serving-layer` runs bronze, gold, optimize and validate
+   and must end `TERMINATED SUCCESS`. The grants (`sql/07_app_grants.sql`) give the app's
+   service principal `USE CATALOG`, `USE SCHEMA`, `SELECT` and the two `MODIFY` grants it
+   needs. They are automated; you do not need to run anything by hand.
+
+4. **Validate the data and the storyline.**
+
+   ```bash
+   ./scripts/validate.sh          # all 8 gold tables non-empty, 3 storyline checks pass
+   ```
+
+5. **Open the app.** The URL is printed at the end of `deploy.sh` and is shown by
+   `databricks apps get telco-rt-command-center --profile <your-profile>`. Opening it
+   requires signing in with your workspace account (the app runs under your SSO).
+
+6. **(Optional) Benchmark the two warehouses, then redeploy the app** so the Performance
+   proof page shows your numbers (the results are gitignored because they contain your
+   warehouse ids):
+
+   ```bash
+   python scripts/benchmark.py --compare     # ~5 minutes for both warehouses at 20 iterations
+   python scripts/deploy.py --app-only       # ships benchmarks/comparison_summary.json with the app
+   ```
+
+   Warm both warehouses before a live session: serverless warehouses stop after idle
+   minutes and a cold start distorts the comparison.
+
+Local preview against the workspace (instead of the deployed app): `./run_demo.sh`
+(http://localhost:8501). `DEPLOY.md` is the full runbook with the same steps.
+
+## Verified results (one clean run, scale `small`)
+
+| Check | Result |
+|-------|--------|
+| Build job `telco-rt-build-serving-layer` | `TERMINATED SUCCESS` (about 2 min 15 s on serverless) |
+| `g_usage_enriched` | 150,707 rows |
+| `g_exec_kpis_hourly` / `g_subscriber_funnel` | 21,400 / 100,822 rows |
+| `g_network_health` / `g_campaign_performance` / `g_location_dim` | 400 / 42 / 407 rows |
+| Storyline checks | data surge in last 15 min 1,278 rows; congested cells 91; underperforming campaign 1 |
+| Deployed app | `RUNNING`, compute `ACTIVE`, HTTP 200 with a workspace token, `/_stcore/health` 200 |
+| AI analyst | `foundation-model:databricks-claude-sonnet-4-5` answered a free-form question with SQL that ran and returned rows |
+| Benchmark (`--compare`, 20 iterations) | Serverless Starter (DBSQL, Small): weighted p50 487 ms, p95 835 ms. Serving warehouse (2X-Small): p50 513 ms, p95 836 ms |
+
+The benchmark does not show the serving warehouse as faster on this small dataset. The
+latency gap the demo describes is most visible on large selective scans, so run the
+`showcase` scale before drawing conclusions. Numbers depend on warehouse state and region.
+
+## Expected run times and cost
+
+| Step | Time | Notes |
+|------|------|-------|
+| `setup.sh small` | about 1 min | `showcase` (about 13M rows) takes several minutes to generate and upload |
+| `deploy.sh` | about 5 min | build job about 2 min on serverless at `small`; app start about 2 min |
+| `benchmark.py --compare` | about 5 min | 13 queries, 2 warehouses |
+
+Cost: all compute is serverless SQL and the app. Nothing here uses GPUs, provisioned
+throughput or always-on clusters. The app compute runs while the app is deployed; the
+SQL warehouses auto-stop (set `auto_stop_mins` on the serving warehouse to 10 or less).
+The Foundation Model calls are billed per token and
+are only made when you ask the AI analyst a free-form question (prebuilt questions use
+curated SQL).
 
 ## Scale and data
 
@@ -165,7 +226,7 @@ proof page reads the stored result, so it never shows numbers you have not measu
 at any time:
 
 ```bash
-python -m data_gen.generate --scale large
+python -m data_gen.generate --scale showcase
 python scripts/load_data.py
 ```
 
@@ -173,17 +234,28 @@ Generated Parquet lands in `data_gen/output/`, which is ignored by git.
 
 ## Troubleshooting
 
-| Symptom | Likely cause |
-|---------|--------------|
-| `INSUFFICIENT_PERMISSIONS` on the first app request | The app's service principal has not been granted access to the schema (see above). |
-| App shows 502 or "App Not Available" | The app must listen on port 8000 with the CORS and XSRF flags in `app/app.yaml`. |
-| `TRUNCATE` or `COPY INTO` not supported | A preparation statement ran on the serving warehouse. Use `prep_warehouse_id`. |
-| Serving query fails with "Cluster does not exist" | The serving warehouse is stopped or still starting. Start it and retry. |
+| Symptom | Likely cause and fix |
+|---------|----------------------|
+| `setup.sh` says "Set RT_PROFILE" | Export `RT_PROFILE` (and `DATABRICKS_CONFIG_PROFILE`). Nothing is read from `.env` automatically. |
+| `Auth failed` or `not authenticated` | Run `databricks auth login --profile <your-profile>`. Tokens expire. |
+| `CREATE CATALOG` permission denied in setup | Ask an admin to create the catalog, then set `RT_CATALOG` to it. |
+| `deploy.py` prints `App service principal not found` | `bundle deploy` did not create the app. Run `databricks bundle validate` and read the first error. |
+| Grants step fails with `PERMISSION_DENIED` on `GRANT` | You need to own the catalog (or hold `MANAGE`). The app SP cannot read the schema until these grants succeed. |
+| App shows an error or blank pages after a deploy | Check `databricks apps logs telco-rt-command-center --profile <your-profile>`. A `ModuleNotFoundError` means a dependency is missing from `app/requirements.txt`. Redeploy with `python scripts/deploy.py --app-only`. |
+| App returns 502 or "App Not Available" | The app must listen on port 8000 with the CORS and XSRF flags in `app/app.yaml`. |
+| AI analyst always uses the rules fallback | The model endpoint is unavailable or `httpx` is missing. Check `databricks serving-endpoints get databricks-claude-sonnet-4-5`. |
+| `INSUFFICIENT_PERMISSIONS` on the first app request | Re-run `python scripts/run_sql.py sql/07_app_grants.sql --warehouse-id <prep-warehouse-id> --set app_principal=<app-client-id>`. |
+| `TRUNCATE` or `COPY INTO` not supported | A preparation statement ran on the serving warehouse. Prep must use `RT_PREP_WAREHOUSE_ID`. |
+| Serving query fails with "Cluster does not exist" | The serving warehouse is stopped or starting. Start it and retry. |
 | `INT64 (TIMESTAMP(NANOS))` on load | Regenerate the data; the generator writes microsecond timestamps. |
 | Terraform download fails during deploy | Point `DATABRICKS_TF_EXEC_PATH` at a local Terraform. `scripts/deploy.py` does this when it finds one. |
+| Performance proof page says no stored results | Run `python scripts/benchmark.py --compare`, then `python scripts/deploy.py --app-only`. |
 
 ## Cleanup
 
 ```bash
-./scripts/teardown.sh     # destroys the bundle resources; optionally drops the schema
+./scripts/teardown.sh     # destroys the bundle resources (app + job); asks before dropping the UC schema
 ```
+
+The catalog is not dropped by the teardown script. Drop it yourself if you created it,
+and delete any serving warehouse you created only for this demo.

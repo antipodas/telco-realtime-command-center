@@ -1,154 +1,88 @@
-# DEPLOY.md: redeploy this demo from zero (AI-runnable runbook)
+# DEPLOY.md: rebuild the Viewo Telecom real-time command center from zero
 
-This is a **self-contained, reproducible runbook** for rebuilding the **Viewo Telecom
-Real-Time Network & AI Command Center** demo end-to-end. It is written so an AI
-agent (or a person) with no prior context can follow it top to bottom. Every step
-here was executed and verified on the current deployment.
+This runbook is the same flow as the README "Deploy" section, with the commands and
+the expected output for each step. It was executed end to end on an Azure workspace
+(Databricks CLI v1.20.0, scale `small`). All data is synthetic. Only the brand labels
+are Viewo Telecom's.
 
-> **Target:** Databricks CLI/SDK profile **`DEFAULT`**, workspace
-> `<your-workspace>`, Unity Catalog **`viewo_demo.viewo`**.
-> All data is 100% synthetic. Only brand labels are Viewo Telecom's.
-
----
-
-## 0. Prerequisites (verify, don't assume)
+## 0. Set your values (nothing workspace-specific is committed)
 
 ```bash
-databricks --version                      # need a recent CLI (tested v1.10.0)
-databricks current-user me --profile DEFAULT   # must succeed; if not: databricks auth login --profile DEFAULT
-python3 -c "import numpy, pandas, yaml, pyarrow"   # generator deps
+export RT_PROFILE=<your-profile>                 # from `databricks auth login --profile <your-profile>`
+export DATABRICKS_CONFIG_PROFILE=$RT_PROFILE
+export RT_PREP_WAREHOUSE_ID=<prep-warehouse-id>  # standard serverless SQL warehouse
+export RT_WAREHOUSE_ID=<serving-warehouse-id>    # serverless SQL warehouse for the app
+# Optional: RT_CATALOG (default telco_rt_demo), RT_SCHEMA (default telco_rt)
+databricks current-user me --profile "$RT_PROFILE"
+python3 scripts/list_warehouses.py
 ```
 
-- Python deps for local tooling: `pip install -r requirements.txt` (or ensure
-  numpy/pandas/pyarrow/pyyaml/databricks-sdk are importable).
-- The two warehouses the demo uses must exist under `DEFAULT`
-  (`databricks warehouses list --profile DEFAULT`):
-  - **Serverless Starter (DBSQL)** `<serverless-warehouse-id>`: baseline + PREP (writes).
-  - **real-time warehouse (Small)** `<real-time-warehouse-id>`: serving (reads).
-  If their IDs differ, update `config/demo.yaml` (`databricks.warehouse_id`,
-  `prep_warehouse_id`, and the `warehouses:` list) before deploying.
-
-Everything reads from **`config/demo.yaml`**: it is the single source of truth
-(profile, catalog, schema, warehouses, scale). Change targets there, nowhere else.
-
----
-
-## 1. Generate synthetic data
+## 1. Catalog, schema, volume, synthetic data and upload
 
 ```bash
-python3 -m data_gen.generate --scale showcase --seed 42
+./scripts/setup.sh small
 ```
 
-Produces 9 Parquet datasets under `data_gen/output/` (~4.9M usage/CDR rows at
-`showcase`) plus a `manifest.json` with the 7 storyline events. Scales:
-`small | demo | showcase | large` (default `showcase`, set in config).
+Expected: `catalog telco_rt_demo exists` (or `created catalog`), three statements in
+`sql/01_setup.sql` succeed, 9 Parquet datasets are written to `data_gen/output/` and 9
+files are uploaded to `/Volumes/telco_rt_demo/telco_rt/raw_landing`.
 
-## 2. Create UC + upload data
+## 2. Bundle, build job, app grants and app start
 
 ```bash
-python3 scripts/setup.py --skip-gen        # --skip-gen reuses step 1's output
+./scripts/deploy.sh
 ```
 
-This authenticates, resolves the warehouse, runs `sql/01_setup.sql` (creates
-schema `viewo`, volume `raw_landing`, table `engine_run_log`), and uploads
-all 9 datasets to `/Volumes/viewo_demo/viewo/raw_landing`.
-(Omit `--skip-gen` to have it regenerate data itself.)
+Expected, in order:
 
-## 3. Deploy the bundle + build the serving layer
+- `bundle validate` and `bundle deploy` create `jobs.telco_rt_build` and
+  `apps.telco_rt_command_center`.
+- The job `telco-rt-build-serving-layer` ends with `TERMINATED SUCCESS`.
+- `sql/07_app_grants.sql` runs 5 statements that all succeed, granting the app's service
+  principal `USE CATALOG`, `USE SCHEMA`, `SELECT` on the schema and `MODIFY` on
+  `engine_run_log` and `g_usage_enriched`.
+- The app reaches `RUNNING` and the URL is printed.
+
+To run only part of it, use `python scripts/deploy.py --no-run` (bundle only) or
+`python scripts/deploy.py --app-only` (redeploy and restart the app).
+
+## 3. Validate
 
 ```bash
-python3 scripts/deploy.py
+./scripts/validate.sh
 ```
 
-This: re-renders `bundle/sql_job/*.sql` from `sql/*.sql`, syncs `config/` into
-`app/config/`, `bundle validate`, `bundle deploy`, then runs the
-**`viewo_rt_build`** job (bronze → gold → optimize → validate). Wait for
-`TERMINATED SUCCESS`.
-
-## 4. Start the app (first deploy only)
-
-```bash
-databricks bundle run viewo_command_center --profile DEFAULT -t demo \
-  --var warehouse_id=<serverless-warehouse-id>
-```
-
-Ends with the app URL:
-`https://<your-app-url>`.
-
-## 5. ⚠️ Grant the app service principal (REQUIRED: not automated)
-
-The app runs as its own **service principal**, which has NO access to the schema
-by default (even though the deploying user does). Without this, the app 500s with
-`INSUFFICIENT_PERMISSIONS ... does not have USE SCHEMA`.
-
-```bash
-# 5a. Find the app SP client id:
-databricks apps get viewo-command-center --profile DEFAULT \
-  | python3 -c "import sys,json;print(json.load(sys.stdin)['service_principal_client_id'])"
-
-# 5b. Grant it (replace <SP> with the client id from 5a):
-databricks experimental aitools tools query \
-  "GRANT USE SCHEMA ON SCHEMA viewo_demo.viewo TO \`<SP>\`" \
-  "GRANT SELECT     ON SCHEMA viewo_demo.viewo TO \`<SP>\`" \
-  "GRANT MODIFY ON TABLE viewo_demo.viewo.engine_run_log   TO \`<SP>\`" \
-  "GRANT MODIFY ON TABLE viewo_demo.viewo.g_usage_enriched TO \`<SP>\`" \
-  --output json --warehouse <serverless-warehouse-id> --profile DEFAULT
-```
-
-- `SELECT` on the schema is inherited by all gold tables (the app only reads gold).
-- `MODIFY` on `engine_run_log` = interaction/run-log writes; on `g_usage_enriched`
-  = LIVE mode's data-surge inserts. Both writes go through the PREP (DBSQL) warehouse.
-- **Do NOT** try to `GRANT USE CATALOG`: it fails without `MANAGE` on the
-  metastore-governed catalog, and it's unnecessary: the catalog already grants
-  `USE CATALOG` to `account users` (which includes the app SP). Verify with
-  `SHOW GRANTS ON CATALOG viewo_demo`.
-
-UC grants apply immediately; reload the app page in the browser.
-
-## 6. Validate end-to-end
-
-```bash
-python3 scripts/validate.py        # gold table row counts + storyline integrity
-curl -s -o /dev/null -w "%{http_code}\n" -L \
-  https://<your-app-url>   # expect 200
-python3 -m pytest tests/ -q        # 4 offline tests
-```
-
-`validate.py` should report all 8 gold tables non-empty and the 3 telco storyline
-checks passing (`data_surge_last_15m`, `network_congestion_present`,
+Expected: 8 gold tables non-empty (`g_usage_enriched` 150,707 rows at `small`) and 3
+storyline checks passing (`data_surge_last_15m`, `network_congestion_present`,
 `underperforming_campaign`).
 
-## 7. (Optional) Measure the benchmark
-
-Benchmarks are NOT pre-populated (we never ship unmeasured numbers). To fill the
-Performance Proof page's stored comparison:
+## 4. (Optional) Benchmark, then ship the results with the app
 
 ```bash
-python3 scripts/benchmark.py --compare     # writes benchmarks/*.json
+python scripts/benchmark.py --compare
+python scripts/deploy.py --app-only
 ```
 
-real-time warehouses auto-stop after ~10 min idle: warm both before a live demo.
+The results are written to `benchmarks/` (gitignored, because they contain warehouse ids).
+The Performance proof page reads them from the deployed app.
 
----
+## Gotchas
 
-## Gotchas that WILL bite (learned the hard way)
-
-1. **App name ≤ 30 chars**: the app resource `name:` in `bundle/resources/app.yml`
-   is `viewo-command-center`. `viewo-command-center` (32) is rejected.
-2. **Service principal grants (step 5)** are mandatory and not scripted. This is
-   the #1 cause of a "deployed but blank/500" app.
-3. **real-time lakehouse is read-only**: all writes (build, run-log, LIVE mode) run on
-   the DBSQL PREP warehouse. The app reads gold from real-time via the SDK Statement
-   Execution API (`RT_SQL_BACKEND=sdk`); the Thrift SQL connector fails on real-time.
-4. **`bundle/sql_job/*.sql` are auto-generated** from `sql/*.sql`: edit the source
-   in `sql/`, never the rendered copies.
-5. **App port 8000** + CORS/XSRF disabled (`app/app.yaml`), else the Apps proxy 502s.
-6. **Streamlit ≥ 1.44** pinned in `app/requirements.txt` for `st.navigation(expanded=True)`.
-7. **Timestamps → microseconds** in Parquet (the generator sets `coerce_timestamps="us"`;
-   Photon rejects nanosecond timestamps).
+1. **Pass both warehouse ids.** The bundle has two variables (`warehouse_id` for serving,
+   `prep_warehouse_id` for prep). `scripts/deploy.py` passes both. If you run the bundle
+   CLI by hand, pass both with `--var`.
+2. **Prep on the standard serverless warehouse.** Bronze, gold, OPTIMIZE and grants run
+   on `RT_PREP_WAREHOUSE_ID`. The serving warehouse is read-only for the app.
+3. **`bundle/sql_job/*.sql` are generated** from `sql/*.sql` by `scripts/render_job_sql.py`.
+   Edit the source in `sql/` and redeploy.
+4. **App port 8000** with CORS and XSRF disabled (`app/app.yaml`). Otherwise the Apps proxy
+   returns 502.
+5. **Dependencies:** the app needs `openai` and `httpx` (see `app/requirements.txt`) for the
+   AI analyst. Without `httpx` the analyst silently falls back to the rules engine.
+6. **Timestamps are microseconds** in Parquet (the generator sets `coerce_timestamps="us"`).
 
 ## Teardown
 
 ```bash
-./scripts/teardown.sh    # destroys bundle (app + job); prompts before dropping the UC schema
+./scripts/teardown.sh    # destroys the bundle (app + job); asks before dropping the UC schema
 ```
