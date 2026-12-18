@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""List SQL warehouses for profile DEFAULT (helper to pin RT_WAREHOUSE_ID)."""
+"""List SQL warehouses for the configured profile (helper to pick RT_WAREHOUSE_ID
+and RT_PREP_WAREHOUSE_ID)."""
 from __future__ import annotations
 
 import sys

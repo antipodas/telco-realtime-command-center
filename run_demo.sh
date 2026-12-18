@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Run the demo. Default: launch the polished app LOCALLY against the serving
-# warehouse (fastest inner loop for a live walkthrough). Pass --deployed to just
-# print the deployed Databricks App URL instead.
+# Run the app locally against the serving warehouse (http://localhost:8501).
+# Pass --deployed to list the deployed Databricks Apps instead.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PROFILE="DEFAULT"
+PROFILE="${RT_PROFILE:-${DATABRICKS_CONFIG_PROFILE:-}}"
+if [ -z "${PROFILE}" ]; then
+  echo "Set RT_PROFILE (or DATABRICKS_CONFIG_PROFILE) first." >&2
+  exit 2
+fi
 
 if [ "${1:-}" = "--deployed" ]; then
   [ -d ".venv" ] && source .venv/bin/activate || true
@@ -18,8 +21,9 @@ fi
 
 # Export the profile so app/lib/db.py resolves creds locally.
 export DATABRICKS_CONFIG_PROFILE="${PROFILE}"
+export RT_PROFILE="${PROFILE}"
 
-echo "▸ Launching Viewo Telecom Network & AI Command Center at http://localhost:8501"
+echo "▸ Launching Viewo Telecom real-time command center at http://localhost:8501"
 echo "  (Connects to the serving warehouse if authenticated; otherwise runs in"
 echo "   clearly-badged offline demo mode.)"
 exec streamlit run app/app.py --server.port 8501

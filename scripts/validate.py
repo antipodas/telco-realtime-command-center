@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end validation for the deployed demo against profile DEFAULT.
+"""End-to-end validation for the deployed demo (uses RT_PROFILE or DATABRICKS_CONFIG_PROFILE).
 
 Runs the validation SQL, checks connectivity, verifies gold tables exist and are
 non-empty, and confirms the storyline events are present. Exits non-zero on any
@@ -40,7 +40,7 @@ def main() -> int:
     hc = healthcheck()
     if not hc.get("ok"):
         err(f"Not reachable: {hc.get('error')}")
-        warn("Run: databricks auth login --profile DEFAULT")
+        warn("Run: databricks auth login --profile <your-profile>, then set RT_PROFILE.")
         return 2
     ok(f"connected (source={hc['source']}, probe {hc['latency_s']}s)")
 
@@ -79,7 +79,7 @@ def main() -> int:
     if failures:
         err(f"{failures} check(s) failed.")
         return 1
-    ok("All validation checks passed. Demo is ready. 🎉")
+    ok("All validation checks passed. Demo is ready.")
     return 0
 
 

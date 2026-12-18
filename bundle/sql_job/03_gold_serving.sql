@@ -16,7 +16,7 @@
 -- Unified location dimension (network sites + commercial/care touchpoints) so
 -- downstream joins are simple. Explicit CASTs keep both UNION branches
 -- type-identical (schema inference from read_files can differ between sources).
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_location_dim AS
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_location_dim AS
 SELECT CAST(location_id AS STRING)  AS location_id,
        CAST(site_id AS STRING)      AS site_id,
        CAST(region AS STRING)       AS region,
@@ -27,7 +27,7 @@ SELECT CAST(location_id AS STRING)  AS location_id,
        CAST(max_tech AS STRING)     AS max_tech,
        CAST(channel_type AS STRING) AS channel_type,
        CAST(NULL AS STRING)         AS platform
-FROM viewo_demo.viewo.network_site_dimension
+FROM telco_rt_demo.telco_rt.network_site_dimension
 UNION ALL
 SELECT CAST(location_id AS STRING),
        CAST(site_id AS STRING),
@@ -39,13 +39,13 @@ SELECT CAST(location_id AS STRING),
        CAST(max_tech AS STRING),
        CAST(channel_type AS STRING),
        CAST(platform AS STRING)
-FROM viewo_demo.viewo.channel_dimension;
+FROM telco_rt_demo.telco_rt.channel_dimension;
 
 -- ---------------------------------------------------------------------------
 -- g_usage_enriched, usage/CDR joined to plan + location + derived time
 -- buckets. The workhorse for revenue/ARPU/traffic/QoS drill-downs.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_usage_enriched
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_usage_enriched
 CLUSTER BY (region, brand, event_date) AS
 SELECT
   u.event_ts,
@@ -59,15 +59,15 @@ SELECT
   u.data_volume_mb, u.session_seconds, u.throughput_mbps, u.latency_ms,
   u.dropped_session, u.revenue, u.gross_profit,
   (u.gross_profit / NULLIF(u.revenue, 0))                    AS realized_margin_pct
-FROM viewo_demo.viewo.usage_cdr_facts u
-LEFT JOIN viewo_demo.viewo.plan_catalog p USING (plan_id)
-LEFT JOIN viewo_demo.viewo.g_location_dim l USING (location_id);
+FROM telco_rt_demo.telco_rt.usage_cdr_facts u
+LEFT JOIN telco_rt_demo.telco_rt.plan_catalog p USING (plan_id)
+LEFT JOIN telco_rt_demo.telco_rt.g_location_dim l USING (location_id);
 
 -- ---------------------------------------------------------------------------
 -- g_exec_kpis_hourly, pre-aggregated executive + network KPIs by hour x
 -- region x brand. Powers the exec overview trends with tiny scans.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_exec_kpis_hourly
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_exec_kpis_hourly
 CLUSTER BY (event_hour, region) AS
 SELECT
   event_hour,
@@ -83,14 +83,14 @@ SELECT
   SUM(dropped_session)                  AS dropped_sessions,
   AVG(dropped_session)                  AS drop_rate,
   COUNT(*)                              AS sessions
-FROM viewo_demo.viewo.g_usage_enriched
+FROM telco_rt_demo.telco_rt.g_usage_enriched
 GROUP BY event_hour, CAST(event_hour AS DATE), region, brand, channel_type;
 
 -- ---------------------------------------------------------------------------
 -- g_subscriber_funnel, segment/region/brand commercial + churn funnel from
 -- activity events. Powers churn/experience trends + next-best-action panels.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_subscriber_funnel
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_subscriber_funnel
 CLUSTER BY (event_date, region, segment_id) AS
 SELECT
   CAST(event_ts AS DATE)                AS event_date,
@@ -106,22 +106,22 @@ SELECT
   SUM(activations) / NULLIF(SUM(offers_seen), 0)          AS activation_rate,
   SUM(offers_considered) / NULLIF(SUM(offers_seen), 0)    AS consideration_rate,
   SUM(churn_signal) / NULLIF(COUNT(*), 0)                 AS churn_rate
-FROM viewo_demo.viewo.subscriber_activity_events
+FROM telco_rt_demo.telco_rt.subscriber_activity_events
 GROUP BY 1, 2, segment_id, region, channel_id, brand_affinity;
 
 -- ---------------------------------------------------------------------------
 -- g_network_health, health snapshot joined to recent traffic demand so we can
 -- surface "congested high-traffic cells" and "capacity at risk" instantly.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_network_health
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_network_health
 CLUSTER BY (region, congestion_flag) AS
-WITH now_ts AS (SELECT max(event_ts) AS t_now FROM viewo_demo.viewo.g_usage_enriched),
+WITH now_ts AS (SELECT max(event_ts) AS t_now FROM telco_rt_demo.telco_rt.g_usage_enriched),
 recent_traffic AS (
   SELECT location_id,
          SUM(data_volume_mb) AS data_mb_1d,
          COUNT(*) AS sessions_1d,
          AVG(latency_ms) AS obs_latency_1d
-  FROM viewo_demo.viewo.g_usage_enriched, now_ts
+  FROM telco_rt_demo.telco_rt.g_usage_enriched, now_ts
   WHERE event_ts >= t_now - INTERVAL 1 DAYS
   GROUP BY location_id
 )
@@ -138,13 +138,13 @@ SELECT
   -- capacity-at-risk: high utilization + high live traffic = risk of drop
   CASE WHEN h.utilization_pct > 0.85 AND COALESCE(t.sessions_1d, 0) > 0
        THEN 1 ELSE 0 END               AS capacity_at_risk_flag
-FROM viewo_demo.viewo.network_health_snapshot h
+FROM telco_rt_demo.telco_rt.network_health_snapshot h
 LEFT JOIN recent_traffic t USING (location_id);
 
 -- ---------------------------------------------------------------------------
 -- g_service_ops_pressure, node signals rolled up to region with a ranked score.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_service_ops_pressure AS
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_service_ops_pressure AS
 SELECT
   region,
   COUNT(*)                              AS nodes,
@@ -157,20 +157,20 @@ SELECT
   AVG(mttr_hours)                       AS avg_mttr_hours,
   -- composite pressure index 0..1
   (0.4*AVG(sla_risk) + 0.3*AVG(traffic_pressure) + 0.3*AVG(labor_pressure)) AS pressure_index
-FROM viewo_demo.viewo.service_ops_signals
+FROM telco_rt_demo.telco_rt.service_ops_signals
 GROUP BY region;
 
 -- Keep node-level too (for drill-down cards).
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_service_ops_nodes AS
-SELECT * FROM viewo_demo.viewo.service_ops_signals;
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_service_ops_nodes AS
+SELECT * FROM telco_rt_demo.telco_rt.service_ops_signals;
 
 -- ---------------------------------------------------------------------------
 -- g_campaign_performance, campaign funnel enriched with a plan-vs-actual flag.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_campaign_performance AS
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_campaign_performance AS
 WITH benchmarks AS (
   SELECT campaign_type, AVG(cvr) AS type_avg_cvr, AVG(ctr) AS type_avg_ctr
-  FROM viewo_demo.viewo.campaign_events GROUP BY campaign_type
+  FROM telco_rt_demo.telco_rt.campaign_events GROUP BY campaign_type
 )
 SELECT
   c.*,
@@ -179,20 +179,20 @@ SELECT
   CASE WHEN c.cvr < 0.6 * b.type_avg_cvr THEN 'underperforming'
        WHEN c.cvr > 1.2 * b.type_avg_cvr THEN 'overperforming'
        ELSE 'on_plan' END AS performance_flag
-FROM viewo_demo.viewo.campaign_events c
+FROM telco_rt_demo.telco_rt.campaign_events c
 LEFT JOIN benchmarks b USING (campaign_type);
 
 -- ---------------------------------------------------------------------------
 -- g_realtime_pulse, the "what changed in the last 15 min / hour" lens.
 -- Compares the most recent 15-min window against the prior comparable window.
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE TABLE viewo_demo.viewo.g_realtime_pulse AS
-WITH now_ts AS (SELECT max(event_ts) AS t_now FROM viewo_demo.viewo.usage_cdr_facts),
+CREATE OR REPLACE TABLE telco_rt_demo.telco_rt.g_realtime_pulse AS
+WITH now_ts AS (SELECT max(event_ts) AS t_now FROM telco_rt_demo.telco_rt.usage_cdr_facts),
 last15 AS (
   SELECT region, brand, service_type,
          SUM(revenue) AS rev_15m, SUM(data_volume_mb) AS data_15m,
          AVG(latency_ms) AS latency_15m, COUNT(*) AS sessions_15m
-  FROM viewo_demo.viewo.g_usage_enriched, now_ts
+  FROM telco_rt_demo.telco_rt.g_usage_enriched, now_ts
   WHERE event_ts >= t_now - INTERVAL 15 MINUTES
   GROUP BY region, brand, service_type
 ),
@@ -201,7 +201,7 @@ prior AS (
   SELECT region, brand, service_type,
          SUM(revenue) AS rev_prev, SUM(data_volume_mb) AS data_prev,
          COUNT(*) AS sessions_prev
-  FROM viewo_demo.viewo.g_usage_enriched, now_ts
+  FROM telco_rt_demo.telco_rt.g_usage_enriched, now_ts
   WHERE event_ts >= t_now - INTERVAL 30 MINUTES
     AND event_ts <  t_now - INTERVAL 15 MINUTES
   GROUP BY region, brand, service_type

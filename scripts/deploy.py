@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
-"""Deploy the Databricks Asset Bundle (job + notebook + app) to profile DEFAULT,
-then run the SQL build job so the gold serving layer is ready.
+"""Deploy the Databricks Asset Bundle (SQL build job + notebook + app), build the
+gold serving layer, grant the app's service principal access, and start the app.
 
 Steps:
-  1. Resolve the warehouse id (config pin or auto-select serverless).
-  2. Render static job SQL into bundle/sql_job/.
-  3. `databricks bundle deploy --profile DEFAULT -t demo --var warehouse_id=...`.
-  4. `databricks bundle run viewo_rt_build --profile DEFAULT -t demo`.
-  5. Print the deployed App URL.
+  1. Resolve the serving and prep warehouse ids (env RT_WAREHOUSE_ID /
+     RT_PREP_WAREHOUSE_ID, or auto-selection).
+  2. Render the static job SQL into bundle/sql_job/ and sync app config.
+  3. `databricks bundle validate` and `bundle deploy` with both warehouse ids.
+  4. `databricks bundle run telco_rt_build` (bronze -> gold -> optimize -> validate).
+  5. Grant the app service principal USE CATALOG / USE SCHEMA / SELECT and MODIFY
+     on the run log and g_usage_enriched (sql/07_app_grants.sql).
+  6. `databricks bundle run telco_rt_command_center` to start the app.
 
 Usage:
-    python scripts/deploy.py                 # full deploy + build
-    python scripts/deploy.py --no-run        # deploy only (skip job run)
-    python scripts/deploy.py --app-only      # redeploy just the app
+    python scripts/deploy.py                 # full deploy, build, grants, start app
+    python scripts/deploy.py --no-run        # deploy only (no job run, no app start)
+    python scripts/deploy.py --app-only      # redeploy and restart just the app
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +28,25 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts._common import (  # noqa: E402
+    cfg_db,
+    err,
+    info,
+    ok,
+    profile_args,
+    resolve_prep_warehouse,
+    resolve_warehouse,
+    rule,
+    sdk_client,
+    warn,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = "demo"
+BUILD_JOB = "telco_rt_build"
+APP_KEY = "telco_rt_command_center"
+APP_NAME = "telco-rt-command-center"
 
 
 def _ensure_terraform_env() -> None:
@@ -38,31 +61,20 @@ def _ensure_terraform_env() -> None:
     os.environ["DATABRICKS_TF_EXEC_PATH"] = tf
     try:
         out = subprocess.check_output([tf, "version", "-json"], text=True)
-        import json as _json
-        ver = _json.loads(out).get("terraform_version")
+        ver = json.loads(out).get("terraform_version")
         if ver:
             os.environ.setdefault("DATABRICKS_TF_VERSION", ver)
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
-
-from scripts._common import (  # noqa: E402
-    cfg_db,
-    err,
-    info,
-    ok,
-    resolve_warehouse,
-    rule,
-    sdk_client,
-    warn,
-)
-
-ROOT = Path(__file__).resolve().parent.parent
-TARGET = "demo"
 
 
 def run(cmd: list[str]) -> int:
     info("$ " + " ".join(cmd))
     return subprocess.call(cmd, cwd=ROOT)
+
+
+def bundle_cmd(*args: str) -> list[str]:
+    return ["databricks", "bundle", *args, *profile_args(), "-t", TARGET]
 
 
 def _sync_app_config() -> None:
@@ -76,7 +88,7 @@ def _sync_app_config() -> None:
         s = src / name
         if s.exists():
             shutil.copy2(s, dst / name)
-    # Benchmark summaries → app/benchmarks/ (Performance Proof reads them).
+    # Benchmark summaries -> app/benchmarks/ (Performance Proof reads them).
     bsrc = ROOT / "benchmarks"
     bdst = ROOT / "app" / "benchmarks"
     bdst.mkdir(exist_ok=True)
@@ -86,60 +98,85 @@ def _sync_app_config() -> None:
             shutil.copy2(s, bdst / name)
 
 
+def _app_principal(w) -> str | None:
+    """Client id of the app's service principal (None until the app exists)."""
+    try:
+        app = w.apps.get(APP_NAME)
+        return app.service_principal_client_id
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def main() -> int:
     _ensure_terraform_env()
     _sync_app_config()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--no-run", action="store_true", help="Deploy but don't run the build job.")
-    ap.add_argument("--app-only", action="store_true", help="Only (re)deploy the app.")
+    ap.add_argument("--no-run", action="store_true",
+                    help="Deploy only: skip the build job, the grants and the app start.")
+    ap.add_argument("--app-only", action="store_true",
+                    help="Only redeploy and restart the app.")
     args = ap.parse_args()
 
     db = cfg_db()
-    profile = db["profile"]
 
-    rule("Resolve warehouse")
+    rule("1/6 Resolve warehouses and auth")
     try:
-        w, _ = sdk_client()
+        w, profile = sdk_client()
         me = w.current_user.me()
         ok(f"authenticated as {me.user_name} (profile {profile})")
     except Exception as e:  # noqa: BLE001
         err(f"Auth failed: {e}")
-        warn("Run:  databricks auth login --profile DEFAULT")
+        warn("Set RT_PROFILE to a profile from `databricks auth profiles`, or run "
+             "`databricks auth login --profile <your-profile>`.")
         return 2
     wid = resolve_warehouse(w)
-    ok(f"warehouse_id={wid}")
+    pwid = resolve_prep_warehouse(w)
+    ok(f"serving warehouse_id={wid}")
+    ok(f"prep warehouse_id={pwid}")
+    var_args = ["--var", f"warehouse_id={wid}", "--var", f"prep_warehouse_id={pwid}"]
 
-    rule("Render job SQL")
+    rule("2/6 Render job SQL")
     if run([sys.executable, "scripts/render_job_sql.py"]):
         err("render failed"); return 1
 
-    var = f"warehouse_id={wid}"
-
-    rule("Validate bundle")
-    if run(["databricks", "bundle", "validate", "--profile", profile, "-t", TARGET,
-            "--var", var]):
+    rule("3/6 Validate and deploy bundle")
+    if run(bundle_cmd("validate", *var_args)):
         err("bundle validate failed"); return 1
-
-    rule("Deploy bundle")
-    if run(["databricks", "bundle", "deploy", "--profile", profile, "-t", TARGET,
-            "--var", var]):
+    if run(bundle_cmd("deploy", *var_args)):
         err("bundle deploy failed"); return 1
     ok("bundle deployed")
 
-    if not args.app_only and not args.no_run:
-        rule("Run build job (bronze → gold → optimize → validate)")
-        if run(["databricks", "bundle", "run", "viewo_rt_build",
-                "--profile", profile, "-t", TARGET, "--var", var]):
+    if args.no_run:
+        info("--no-run: skipping the build job, grants and app start.")
+        return 0
+
+    if not args.app_only:
+        rule("4/6 Build the serving layer (bronze -> gold -> optimize -> validate)")
+        if run(bundle_cmd("run", BUILD_JOB, *var_args)):
             err("build job failed"); return 1
         ok("serving layer built")
 
-    rule("App")
-    warn("If this is the first deploy, start the app once with:")
-    info(f"  databricks bundle run viewo_command_center --profile {profile} -t {TARGET} --var {var}")
-    info("Find the app URL in the workspace UI (Compute → Apps) or via:")
-    info(f"  databricks apps list --profile {profile}")
+    rule("5/6 Grant the app service principal access")
+    principal = _app_principal(w)
+    if not principal:
+        err("App service principal not found; did bundle deploy create the app?")
+        return 1
+    catalog, schema = db["catalog"], db["schema"]
+    if run([sys.executable, "scripts/run_sql.py", "sql/07_app_grants.sql",
+            "--warehouse-id", pwid,
+            "--set", f"app_principal={principal}"]):
+        err("grants failed (see messages above)"); return 1
+    ok(f"granted {catalog}.{schema} to app principal {principal}")
 
-    ok("Deploy complete.")
+    rule("6/6 Start the app")
+    if run(bundle_cmd("run", APP_KEY, *var_args)):
+        err("app start failed"); return 1
+    app = w.apps.get(APP_NAME)
+    ok(f"app {APP_NAME}: compute={getattr(app.compute_status, 'state', None)} "
+       f"app={getattr(app.app_status, 'state', None)}")
+    if app.url:
+        ok(f"app URL: {app.url}")
+    ok("Deploy complete. Next: python scripts/validate.py and python scripts/benchmark.py --compare")
     return 0
 
 

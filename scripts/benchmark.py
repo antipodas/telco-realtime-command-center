@@ -207,7 +207,7 @@ def main() -> int:
     hc = healthcheck()
     if not hc.get("ok"):
         err(f"Warehouse not reachable: {hc.get('error')}")
-        warn("Locally you must run: databricks auth login --profile DEFAULT")
+        warn("Check the profile in RT_PROFILE, then run: databricks auth login --profile <your-profile>")
         return 2
     ok(f"connectivity ok (probe {hc['latency_s']}s, source={hc['source']})")
 

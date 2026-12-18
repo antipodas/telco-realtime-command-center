@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command end-to-end validation against profile DEFAULT.
+# End-to-end validation of the deployed gold layer and storyline checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d ".venv" ] && source .venv/bin/activate || true

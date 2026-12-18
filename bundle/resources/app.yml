@@ -1,21 +1,20 @@
-# Databricks App resource, the Streamlit Viewo Telecom Network & AI Command Center.
-# The app source is the synced app/ folder. A SQL warehouse is attached as a
-# resource so the app's service principal gets an OAuth token + warehouse id
+# Databricks App resource, the Streamlit Viewo Telecom real-time command center.
+# The app source is the synced app/ folder. SQL warehouses are attached as
+# resources so the app's service principal gets an OAuth token + warehouse id
 # injected at runtime (consumed by app/lib/db.py via DATABRICKS_WAREHOUSE_ID).
 resources:
   apps:
-    viewo_command_center:
-      name: "viewo-command-center"
-      description: "Viewo Telecom Real-Time Network & AI Command Center, real-time lakehouse demo."
+    telco_rt_command_center:
+      name: "telco-rt-command-center"
+      description: "Viewo Telecom real-time network and AI command center, real-time lakehouse demo."
       source_code_path: ../../app
       resources:
         - name: "sql-warehouse"
           sql_warehouse:
             id: ${var.warehouse_id}
             permission: "CAN_USE"
-        # Prep warehouse (standard DBSQL), attached so the app service principal
-        # can WRITE the engine run-log (real-time lakehouse is read-only). This grants
-        # the SP CAN_USE without needing per-warehouse admin.
+        # Prep warehouse (standard serverless), attached so the app service principal
+        # can use it for writes to the run log and LIVE-mode inserts. CAN_USE only.
         - name: "prep-warehouse"
           sql_warehouse:
             id: ${var.prep_warehouse_id}

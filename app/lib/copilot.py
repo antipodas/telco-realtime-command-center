@@ -146,7 +146,7 @@ def _fm_client():
     from databricks.sdk.core import Config
 
     # Inside a Databricks App the SDK picks up injected creds; locally it uses
-    # the rt profile.
+    # the configured profile.
     if os.getenv("DATABRICKS_HOST"):
         w = WorkspaceClient()
     else:

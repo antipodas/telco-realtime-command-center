@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run a .sql file against the rt warehouse, substituting ${catalog}/${schema}/
+"""Run a .sql file against the configured warehouse, substituting ${catalog}/${schema}/
 ${volume} placeholders from config/demo.yaml. Statements are split on ';' and
 executed sequentially via the Databricks SDK Statement Execution API.
 
 Usage:
     python scripts/run_sql.py sql/01_setup.sql
     python scripts/run_sql.py sql/05_validate.sql --print
+    python scripts/run_sql.py sql/07_app_grants.sql --set app_principal=<client-id>
 """
 from __future__ import annotations
 
@@ -19,10 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts._common import cfg_db, err, info, ok, resolve_warehouse, sdk_client, warn  # noqa: E402
 
 
-def substitute(sql: str, db: dict, volume: str) -> str:
-    return (sql.replace("${catalog}", db["catalog"])
-               .replace("${schema}", db["schema"])
-               .replace("${volume}", volume))
+def substitute(sql: str, db: dict, volume: str, extra: dict | None = None) -> str:
+    sql = (sql.replace("${catalog}", db["catalog"])
+              .replace("${schema}", db["schema"])
+              .replace("${volume}", volume))
+    for key, value in (extra or {}).items():
+        sql = sql.replace("${" + key + "}", value)
+    return sql
 
 
 def split_statements(sql: str) -> list[str]:
@@ -45,7 +49,10 @@ def main() -> int:
     ap.add_argument("--print", dest="do_print", action="store_true",
                     help="Print result rows (for validation queries).")
     ap.add_argument("--warehouse-id", default=None)
+    ap.add_argument("--set", dest="extra", action="append", default=[], metavar="KEY=VALUE",
+                    help="Extra ${KEY} substitution, e.g. --set app_principal=<client-id>.")
     args = ap.parse_args()
+    extra = dict(item.split("=", 1) for item in args.extra)
 
     from config.loader import load
     cfg = load()
@@ -57,7 +64,7 @@ def main() -> int:
     info(f"profile={profile} warehouse_id={wid} catalog={db['catalog']} schema={db['schema']}")
 
     raw = Path(args.sql_file).read_text(encoding="utf-8")
-    stmts = split_statements(substitute(raw, db, volume))
+    stmts = split_statements(substitute(raw, db, volume, extra))
     info(f"Executing {len(stmts)} statement(s) from {args.sql_file}")
 
     failures = 0

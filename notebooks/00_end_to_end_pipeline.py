@@ -4,7 +4,8 @@
 # MAGIC
 # MAGIC **real-time lakehouse / real-time lakehouse demo.** This notebook builds the governed serving
 # MAGIC layer from bronze to gold entirely on **serverless SQL**. It is the technical
-# MAGIC drill-down companion to the executive app, for the Viewo Telecom executive team, # MAGIC network operations and AI/Data teams alike.
+# MAGIC drill-down companion to the executive app, for the Viewo Telecom executive team,
+# MAGIC network operations and AI/Data teams alike.
 # MAGIC
 # MAGIC Flow: `raw volume → bronze managed tables → gold serving tables → optimize → validate`.
 # MAGIC
@@ -17,8 +18,8 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("catalog", "viewo_demo", "Catalog")
-dbutils.widgets.text("schema", "viewo", "Schema")
+dbutils.widgets.text("catalog", "telco_rt_demo", "Catalog")
+dbutils.widgets.text("schema", "telco_rt", "Schema")
 dbutils.widgets.text("volume", "raw_landing", "Volume")
 
 CATALOG = dbutils.widgets.get("catalog")
@@ -120,4 +121,4 @@ GROUP BY region, brand ORDER BY data_mb DESC
 
 # MAGIC %md
 # MAGIC The full gold build, OPTIMIZE, and validation run as SQL tasks in the bundle
-# MAGIC job `viewo_rt_build`. This notebook is the readable explainer. ✅
+# MAGIC job `telco_rt_build`. This notebook is the readable explainer. ✅

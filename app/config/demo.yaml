@@ -13,41 +13,41 @@
 # -----------------------------------------------------------------------------
 
 # --- Databricks target -------------------------------------------------------
+# No workspace host, profile or warehouse id is committed. Set them in your
+# shell (or a gitignored .env file) instead; see .env.example and README.md:
+#   RT_PROFILE           CLI profile (falls back to DATABRICKS_CONFIG_PROFILE, then the SDK default)
+#   RT_WAREHOUSE_ID      real-time / serving warehouse (the app and the validate task)
+#   RT_PREP_WAREHOUSE_ID standard serverless warehouse for prep (bronze/gold/optimize)
 databricks:
-  # The CLI/SDK profile. EVERY Databricks action targets this profile.
-  profile: DEFAULT
-  host: https://<your-workspace-host>
+  profile: null
+  host: null
   # Unity Catalog managed objects (no external tables).
-  catalog: viewo_demo
-  schema: viewo
-  # Default serving warehouse the app opens on. Set to the STANDARD serverless
-  # DBSQL warehouse so the demo starts on the "normal" warehouse; the sidebar
-  # selector lets the presenter switch to real-time warehouse (Small) live.
-  warehouse_id: "<serverless-warehouse-id>"   # Serverless Starter (DBSQL), demo start
-  warehouse_name_hint: "Serverless Starter (DBSQL)"
-  # PREP warehouse: a STANDARD serverless DBSQL warehouse used for data prep
-  # (bronze/gold CTAS, OPTIMIZE, ANALYZE). real-time lakehouse warehouses are read-
-  # optimized and reject COPY INTO/TRUNCATE/OPTIMIZE, so prep must run here.
-  prep_warehouse_id: "<serverless-warehouse-id>"   # Serverless Starter Warehouse
-  # Skip CREATE CATALOG (set true when the catalog already exists / you lack
-  # CREATE CATALOG on the metastore, as with viewo_demo).
-  catalog_exists: true
+  catalog: telco_rt_demo
+  schema: telco_rt
+  # scripts/setup.py creates the catalog when it does not exist (needs CREATE CATALOG).
+  catalog_exists: false
+  # Placeholders below are replaced by the RT_* environment variables.
+  warehouse_id: "<serving-warehouse-id>"
+  warehouse_name_hint: "Serverless Starter Warehouse"
+  prep_warehouse_id: "<prep-warehouse-id>"
 
 # --- Warehouses shown/benchmarked in the demo --------------------------------
-# The benchmark compares two warehouses so the audience sees a clean head-to-head:
-# a STANDARD serverless DBSQL warehouse vs real-time warehouse (Small).
-# Order = intended left-to-right story in the Performance Proof page.
+# The benchmark compares two warehouses: a standard serverless DBSQL warehouse
+# (baseline, the prep warehouse) and the serving warehouse. Each id is read from
+# the environment variable named in `env` when the placeholder is still in place.
 warehouses:
-  - id: "<serverless-warehouse-id>"
+  - id: "<prep-warehouse-id>"
+    env: RT_PREP_WAREHOUSE_ID
     name: "Serverless Starter (DBSQL)"
     size: "Small"
     engine: "DBSQL"
     role: "baseline"     # standard serverless SQL, the comparison baseline
-  - id: "<real-time-warehouse-id>"
-    name: "real-time warehouse (Small)"
-    size: "Small"
-    engine: "real-time lakehouse"
-    role: "serving"      # the app's default low-latency real-time serving warehouse
+  - id: "<serving-warehouse-id>"
+    env: RT_WAREHOUSE_ID
+    name: "Serving warehouse (serverless)"
+    size: "2X-Small"
+    engine: "DBSQL"
+    role: "serving"      # the app's default serving warehouse
 
 # --- UC Volume for staging raw synthetic data --------------------------------
 volume:
@@ -160,7 +160,7 @@ copilot:
   # Foundation Model API endpoint used for NL->SQL and narrative summaries.
   # Databricks-hosted; no external paid service. Falls back to a deterministic
   # rules engine if the endpoint is unreachable (see app/lib/copilot.py).
-  model_endpoint: "databricks-claude-sonnet-4"
+  model_endpoint: "databricks-claude-sonnet-4-5"
   fallback_model_endpoint: "databricks-meta-llama-3-3-70b-instruct"
 
 # --- Storyline anchor -------------------------------------------------------

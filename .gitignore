@@ -11,8 +11,10 @@ venv/
 data_gen/output/
 *.parquet
 
-# Benchmark artifacts (kept selectively; raw runs ignored)
-benchmarks/runs/
+# Benchmark artifacts measured on YOUR workspace (they contain warehouse ids, so they
+# are never committed). Regenerate with scripts/benchmark.py --compare.
+benchmarks/
+app/benchmarks/
 
 # Databricks bundle and CLI state
 .databricks/

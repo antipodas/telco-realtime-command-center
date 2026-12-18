@@ -1,31 +1,36 @@
 # =============================================================================
-# Databricks Asset Bundle, Viewo Telecom Real-Time Network & AI Command Center
-# Deploys: the SQL build job (bronze→gold→optimize→validate), the explainer
-# notebook, and the Streamlit Databricks App, all to profile `DEFAULT`.
+# Databricks Asset Bundle, Viewo Telecom real-time command center.
+# Deploys: the SQL build job (bronze -> gold -> optimize -> validate), the explainer
+# notebook, and the Streamlit Databricks App.
 #
-#   databricks bundle validate --profile DEFAULT
-#   databricks bundle deploy   --profile DEFAULT -t demo
-#   databricks bundle run viewo_rt_build --profile DEFAULT -t demo
+# No workspace host, profile or warehouse id is written here. The profile comes
+# from the CLI (--profile or DATABRICKS_CONFIG_PROFILE) and the warehouse ids come
+# from the environment (RT_WAREHOUSE_ID, RT_PREP_WAREHOUSE_ID), which
+# scripts/deploy.py passes as --var. To run the bundle by hand, pass them yourself:
+#
+#   databricks bundle validate -t demo --var warehouse_id=<serving-id> --var prep_warehouse_id=<prep-id>
+#   databricks bundle deploy   -t demo --var warehouse_id=<serving-id> --var prep_warehouse_id=<prep-id>
+#   databricks bundle run telco_rt_build -t demo --var warehouse_id=<serving-id> --var prep_warehouse_id=<prep-id>
 # =============================================================================
 bundle:
-  name: viewo-command-center
+  name: telco-rt-command-center
 
 variables:
   catalog:
-    description: Unity Catalog for the demo.
-    default: viewo_demo
+    description: Unity Catalog catalog for the demo.
+    default: telco_rt_demo
   schema:
     description: Schema for the demo.
-    default: viewo
+    default: telco_rt
   volume:
     description: Raw landing volume.
     default: raw_landing
   warehouse_id:
-    description: real-time warehouse (Small), used by the app and the validate task.
-    default: "<real-time-warehouse-id>"
+    description: Serving warehouse (serverless SQL), used by the app and the validate task.
+    default: "<serving-warehouse-id>"
   prep_warehouse_id:
-    description: Standard serverless warehouse for prep (bronze/gold/optimize).
-    default: "<serverless-warehouse-id>"
+    description: Standard serverless warehouse for prep (bronze, gold, optimize, grants).
+    default: "<prep-warehouse-id>"
 
 # Only sync what the workspace needs (app code, notebooks, sql).
 sync:
@@ -46,9 +51,5 @@ include:
 targets:
   demo:
     default: true
-    workspace:
-      host: https://<your-workspace-host>
-      # Deploy all synced code (app, notebooks, sql) under this exact path.
-      root_path: /Workspace/Users/you@example.com/viewo
-    # warehouse_id is resolved by scripts/deploy.py (it edits the target var) so
-    # you don't have to hand-edit this file; you can also set it here directly.
+    # The workspace is taken from the CLI profile. The bundle deploys under the
+    # default per-user path (/Workspace/Users/<you>/.bundle/telco-rt-command-center/demo).

@@ -33,7 +33,7 @@ def hero(title: str, subtitle: str):
     if not hc.get("ok"):
         st.info("**Vista sin conexión**, no hay conexión con el warehouse rt, así que "
                 "las cifras de abajo son valores sintéticos ilustrativos (nunca se presentan "
-                "como medidos). Ejecuta `databricks auth login --profile DEFAULT` y despliega "
+                "como medidos). Ejecuta `databricks auth login --profile <your-profile>` y despliega "
                 "para trabajar en vivo.", icon="🔌")
     # The command bar (engine selector + live query time) sits right under the hero.
     command_bar()

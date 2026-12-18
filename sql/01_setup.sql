@@ -6,7 +6,7 @@
 -- =============================================================================
 
 -- NOTE: CREATE CATALOG is intentionally omitted. In this deployment the catalog
--- `viewo_demo` already exists and is metastore-governed (creating a
+-- `telco_rt_demo` already exists and is metastore-governed (creating a
 -- catalog requires CREATE CATALOG on the metastore, which the demo user may lack).
 -- To bootstrap a brand-new catalog instead, uncomment the next statement:
 -- CREATE CATALOG IF NOT EXISTS ${catalog}

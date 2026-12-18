@@ -1,7 +1,7 @@
 """Databricks SQL connectivity for the real-time lakehouse serving path.
 
 One module used by the app, the benchmark harness, and validation. It resolves
-auth in this priority order so it works both locally (profile `DEFAULT`) and
+auth in this priority order so it works both locally (the profile in RT_PROFILE or DATABRICKS_CONFIG_PROFILE) and
 inside a deployed Databricks App (injected env / app SQL warehouse resource):
 
   1. Explicit args.
@@ -75,11 +75,11 @@ def resolve_conn() -> ConnInfo:
                 warehouse_id=http_path.rsplit("/", 1)[-1],
             )
 
-    # --- Path 3: local CLI profile (DEFAULT) via SDK ---
+    # --- Path 3: local CLI profile via SDK ---
     from databricks.sdk import WorkspaceClient
     from databricks.sdk.core import Config
 
-    profile = db.get("profile", "DEFAULT")
+    profile = db.get("profile")  # None = SDK default (DATABRICKS_CONFIG_PROFILE)
     sdk_cfg = Config(profile=profile)
     w = WorkspaceClient(config=sdk_cfg)
 
@@ -102,7 +102,7 @@ def resolve_conn() -> ConnInfo:
         host=host,
         http_path=_warehouse_http_path(warehouse_id),
         token=token,
-        source=f"cli_profile:{profile}",
+        source=f"cli_profile:{profile or 'default'}",
         warehouse_id=warehouse_id,
     )
 
@@ -134,7 +134,7 @@ def _sdk():
 
     if os.getenv("DATABRICKS_HOST"):
         return WorkspaceClient()
-    profile = load()["databricks"].get("profile", "DEFAULT")
+    profile = load()["databricks"].get("profile")
     return WorkspaceClient(config=Config(profile=profile))
 
 
@@ -204,7 +204,7 @@ def _connect(warehouse_id: str | None = None):
     else:
         raise RuntimeError(
             "No usable Databricks credentials. Locally run `databricks auth login "
-            "--profile DEFAULT`; in an app, attach a SQL warehouse resource."
+            "--profile <your-profile>`; in an app, attach a SQL warehouse resource."
         )
     return dbsql.connect(**kwargs)
 

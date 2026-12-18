@@ -1,5 +1,5 @@
-# Databricks App manifest for the Viewo Telecom Network & AI Command Center.
-# The SQL warehouse is attached as an app RESOURCE (see databricks.yml),
+# Databricks App manifest for the Viewo Telecom real-time command center.
+# The SQL warehouse is attached as an app RESOURCE (see databricks.yml / bundle/resources),
 # which injects the warehouse id + an OAuth token for the app's service
 # principal. config/loader.py + app/lib/db.py pick these up.
 #
@@ -23,9 +23,9 @@ command:
 
 env:
   - name: RT_CATALOG
-    value: "viewo_demo"
+    value: "telco_rt_demo"
   - name: RT_SCHEMA
-    value: "viewo"
+    value: "telco_rt"
   # The SQL warehouse attached as the app resource named 'sql-warehouse' exposes
   # its id here. If the platform's injected env-var name differs, app/lib/db.py
   # falls back to discovering the warehouse via the SDK using the app service

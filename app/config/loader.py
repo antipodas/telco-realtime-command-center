@@ -18,13 +18,22 @@ _REPO_ROOT = _CONFIG_DIR.parent
 _CONFIG_PATH = _CONFIG_DIR / "demo.yaml"
 
 
+def _is_placeholder(value) -> bool:
+    """`<...>` means "not configured yet" (the committed default)."""
+    return value is None or (isinstance(value, str) and (value.strip() == "" or value.startswith("<")))
+
+
 @lru_cache(maxsize=1)
 def load() -> dict[str, Any]:
     """Load and cache the demo configuration.
 
-    Environment overrides (useful inside a deployed Databricks App where the
-    app.yaml injects env vars):
-      - RT_CATALOG, RT_SCHEMA, RT_WAREHOUSE_ID, RT_PROFILE, RT_HOST
+    Environment overrides (nothing workspace-specific is committed, so set these
+    in your shell or in a gitignored .env file):
+      - RT_PROFILE            CLI/SDK profile (else DATABRICKS_CONFIG_PROFILE)
+      - RT_CATALOG, RT_SCHEMA Unity Catalog location
+      - RT_WAREHOUSE_ID       serving warehouse (app + validate + benchmark)
+      - RT_PREP_WAREHOUSE_ID  standard serverless warehouse for prep and the baseline
+      - RT_HOST               workspace URL (optional; the profile normally supplies it)
     """
     with open(_CONFIG_PATH, encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh)
@@ -32,20 +41,30 @@ def load() -> dict[str, Any]:
     db = cfg["databricks"]
     db["catalog"] = os.getenv("RT_CATALOG", db["catalog"])
     db["schema"] = os.getenv("RT_SCHEMA", db["schema"])
-    db["profile"] = os.getenv("RT_PROFILE", db["profile"])
-    db["host"] = os.getenv("RT_HOST", db.get("host"))
+    db["profile"] = (os.getenv("RT_PROFILE") or os.getenv("DATABRICKS_CONFIG_PROFILE")
+                     or db.get("profile") or None)
+    db["host"] = os.getenv("RT_HOST") or db.get("host") or None
+
     wid = os.getenv("RT_WAREHOUSE_ID")
     if wid:
         db["warehouse_id"] = wid
+    pwid = os.getenv("RT_PREP_WAREHOUSE_ID")
+    if pwid:
+        db["prep_warehouse_id"] = pwid
 
-    # Placeholders such as "<serverless-warehouse-id>" mean "not configured yet":
-    # treat them as unset so callers fall back to env vars or auto-selection.
-    def _real(value):
-        return None if isinstance(value, str) and value.startswith("<") else value
+    db["warehouse_id"] = None if _is_placeholder(db.get("warehouse_id")) else db["warehouse_id"]
+    db["prep_warehouse_id"] = None if _is_placeholder(db.get("prep_warehouse_id")) else db["prep_warehouse_id"]
 
-    db["warehouse_id"] = _real(db.get("warehouse_id"))
-    db["prep_warehouse_id"] = _real(db.get("prep_warehouse_id"))
-    cfg["warehouses"] = [w for w in cfg.get("warehouses", []) if _real(w.get("id"))]
+    # Warehouses list: a placeholder id is filled from the entry's `env` variable,
+    # and entries that are still unset are dropped.
+    resolved = []
+    for w in cfg.get("warehouses", []):
+        w = dict(w)
+        if w.get("env") and os.getenv(w["env"]):
+            w["id"] = os.getenv(w["env"])
+        if not _is_placeholder(w.get("id")):
+            resolved.append(w)
+    cfg["warehouses"] = resolved
     return cfg
 
 
