@@ -259,3 +259,7 @@ Generated Parquet lands in `data_gen/output/`, which is ignored by git.
 
 The catalog is not dropped by the teardown script. Drop it yourself if you created it,
 and delete any serving warehouse you created only for this demo.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2026 Pedro Algaba.
