@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
-# Tear down the demo: destroy the bundle (app + job) and optionally drop the UC
-# schema. Destructive; prompts before dropping the schema.
+# Check, stop or delete everything this demo creates in a workspace.
+#
+# Usage:
+#   ./scripts/teardown.sh <profile> --dry-run          read-only: what still exists, what bills while idle
+#   ./scripts/teardown.sh <profile> --stop-only        stop the app (its compute bills), keep the data
+#   ./scripts/teardown.sh <profile>                    delete (asks you to type DELETE)
+#   ./scripts/teardown.sh <profile> --yes              delete without the prompt
+#   Optional: --target <name> (default demo). Without <profile>, RT_PROFILE is used.
+#
+# Only objects named by this demo's own config are touched. See scripts/teardown.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d ".venv" ] && source .venv/bin/activate || true
 
-PROFILE="${RT_PROFILE:-${DATABRICKS_CONFIG_PROFILE:-}}"
+PROFILE=""
+if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+  PROFILE="$1"
+  shift
+fi
+PROFILE="${PROFILE:-${RT_PROFILE:-${DATABRICKS_CONFIG_PROFILE:-}}}"
 if [ -z "${PROFILE}" ]; then
-  echo "Set RT_PROFILE (or DATABRICKS_CONFIG_PROFILE) first." >&2
+  echo "Usage: ./scripts/teardown.sh <profile> [--dry-run | --stop-only] [--yes] [--target demo]" >&2
+  echo "Pass the CLI profile as the first argument (or set RT_PROFILE)." >&2
   exit 2
 fi
-TARGET="demo"
-SCHEMA_FQN="$(python -c "from config.loader import load; d = load()['databricks']; print(d['catalog'] + '.' + d['schema'])")"
 
-echo "▸ Destroying bundle resources (app + job) for profile ${PROFILE}..."
-databricks bundle destroy --profile "${PROFILE}" -t "${TARGET}" --auto-approve || true
-
-read -r -p "Also DROP the Unity Catalog schema ${SCHEMA_FQN} and its data? [y/N] " ans
-if [[ "${ans:-N}" =~ ^[Yy]$ ]]; then
-  python scripts/run_sql.py sql/99_teardown.sql
-  echo "✓ Schema dropped."
-else
-  echo "▸ Left UC data in place."
-fi
-echo "✓ Teardown complete."
+export RT_PROFILE="${PROFILE}"
+export DATABRICKS_CONFIG_PROFILE="${PROFILE}"
+exec python3 scripts/teardown.py --profile "${PROFILE}" "$@"

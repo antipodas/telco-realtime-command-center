@@ -98,6 +98,23 @@ def _sync_app_config() -> None:
             shutil.copy2(s, bdst / name)
 
 
+def _check_warehouse_idle(w, warehouse_ids: list[str]) -> None:
+    """Read-only cost guard: warn when a warehouse the demo uses keeps billing long
+    after the last query. The warehouses are not created by this bundle, so they are
+    never changed here; the warning tells you what to set."""
+    for wid in dict.fromkeys(warehouse_ids):
+        try:
+            wh = w.warehouses.get(wid)
+        except Exception as e:  # noqa: BLE001
+            warn(f"could not read warehouse {wid}: {e}")
+            continue
+        stop = wh.auto_stop_mins or 0
+        if stop == 0 or stop > 10:
+            when = f"after {stop} min" if stop else "never"
+            warn(f"warehouse {wh.name!r} auto-stops {when}; set auto_stop_mins to 10 or less, "
+                 "an idle warehouse keeps billing")
+
+
 def _app_principal(w) -> str | None:
     """Client id of the app's service principal (None until the app exists)."""
     try:
@@ -133,6 +150,7 @@ def main() -> int:
     pwid = resolve_prep_warehouse(w)
     ok(f"serving warehouse_id={wid}")
     ok(f"prep warehouse_id={pwid}")
+    _check_warehouse_idle(w, [wid, pwid])
     var_args = ["--var", f"warehouse_id={wid}", "--var", f"prep_warehouse_id={pwid}"]
 
     rule("2/6 Render job SQL")

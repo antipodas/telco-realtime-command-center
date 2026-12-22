@@ -9,6 +9,9 @@ resources:
       tags:
         demo: telco_rt_command_center
         product: real_time_lakehouse
+      # Cost guard: a normal build finishes in a few minutes. This cap stops a hung
+      # run from billing serverless compute for hours.
+      timeout_seconds: 3600
       # Prep tasks (bronze/gold/optimize) run on the standard serverless prep
       # warehouse: the serving warehouse is read-optimized and rejects write/load ops.
       # Validate runs on the serving warehouse to prove the read path works end-to-end.

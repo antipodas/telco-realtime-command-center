@@ -6,6 +6,8 @@ commercial side (subscribers, ARPU, churn, next-best-action), and a Streamlit
 Databricks App sits on top of it with an AI analyst and a live comparison between a
 standard serverless SQL warehouse and a real-time serving warehouse.
 
+New to Databricks? Start with the [beginner walkthrough](docs/WALKTHROUGH_FOR_BEGINNERS.md), which explains every term and screen in plain English.
+
 > **Viewo Telecom is fictional and every dataset is synthetic.** The brand names are
 > invented for the demo, and nothing in this repository contains real subscriber or
 > network data.
@@ -99,6 +101,35 @@ docs/             architecture and benchmarking notes
 tests/            offline tests for the generator
 databricks.yml    Databricks Asset Bundle definition
 ```
+
+## Before you deploy: permissions and cost
+
+Permissions, for what this repo actually uses:
+
+- **Unity Catalog.** `CREATE CATALOG` on the metastore if `telco_rt_demo` does not exist yet
+  (`scripts/setup.py` creates it). If the catalog already exists, you must own it (or hold
+  `MANAGE`), because the grants step in `sql/07_app_grants.sql` runs `GRANT`.
+- **SQL warehouses.** `CAN USE` on the prep and serving warehouses. The app is attached to both.
+- **Databricks Apps.** Permission to create an app. It runs under its own service principal.
+- **Jobs and serverless compute.** Permission to create and run the build job
+  `telco-rt-build-serving-layer`.
+- **Foundation Model API (optional).** The AI analyst calls `databricks-claude-sonnet-4-5`, with a
+  rules-based fallback if the endpoint is unreachable.
+- **Not used.** The demo creates no Lakebase instance, Vector Search endpoint, Genie space,
+  model serving endpoint, MLflow experiment, secret scope or budget policy.
+
+What bills, and when:
+
+| Item | Bills while idle? | Notes |
+|------|-------------------|-------|
+| App `telco-rt-command-center` | **Yes**, while it runs | Compute runs until the app is stopped. `teardown.sh --stop-only` stops it. |
+| Prep and serving SQL warehouses | Yes, while `RUNNING` | Not created by this demo. Set auto-stop to 10 minutes or less. `deploy.py` warns when they are not. |
+| Build job | No | Serverless, about 2 minutes per deploy. Capped at 1 hour. |
+| Tables and raw volume in `telco_rt_demo.telco_rt` | Storage only | Small at `small` scale, about 13M usage rows at `showcase`. |
+| Foundation Model tokens | Only for free-form AI questions | Billed per token. Prebuilt questions use curated SQL. |
+
+If you will leave the demo deployed, set a budget alert in the Databricks account console, so a
+forgotten app or warehouse cannot bill quietly for a month.
 
 ## Prerequisites
 
@@ -251,14 +282,34 @@ Generated Parquet lands in `data_gen/output/`, which is ignored by git.
 | Terraform download fails during deploy | Point `DATABRICKS_TF_EXEC_PATH` at a local Terraform. `scripts/deploy.py` does this when it finds one. |
 | Performance proof page says no stored results | Run `python scripts/benchmark.py --compare`, then `python scripts/deploy.py --app-only`. |
 
-## Cleanup
+## Clean up
+
+Check what is still deployed. This is read-only and changes nothing:
 
 ```bash
-./scripts/teardown.sh     # destroys the bundle resources (app + job); asks before dropping the UC schema
+./scripts/teardown.sh <your-profile> --dry-run
 ```
 
-The catalog is not dropped by the teardown script. Drop it yourself if you created it,
-and delete any serving warehouse you created only for this demo.
+It lists each demo object that still exists and whether it bills while idle. It exits 0 when
+nothing from this demo is left.
+
+To stop the app's compute and keep the data (start it again with `databricks apps start`):
+
+```bash
+./scripts/teardown.sh <your-profile> --stop-only
+```
+
+To delete everything the demo created: the app, the build job, the bundle files, the tables and
+the raw volume, and the `telco_rt_demo` catalog if `scripts/setup.py` created it. It asks you to
+type `DELETE` (add `--yes` to skip the prompt), then runs the check again to prove nothing is left:
+
+```bash
+./scripts/teardown.sh <your-profile>
+```
+
+The teardown only touches objects named in this demo's config. It never deletes the SQL
+warehouses or the Foundation Model endpoints, and it keeps any catalog, schema or table it did
+not create. Delete a serving warehouse yourself if you created it only for this demo.
 
 ## License
 

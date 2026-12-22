@@ -84,5 +84,8 @@ The Performance proof page reads them from the deployed app.
 ## Teardown
 
 ```bash
-./scripts/teardown.sh    # destroys the bundle (app + job); asks before dropping the UC schema
+./scripts/teardown.sh <your-profile> --dry-run   # read-only: what is still there and what bills while idle
+./scripts/teardown.sh <your-profile>             # deletes the demo's objects after you type DELETE
 ```
+
+The README "Clean up" section covers `--stop-only`, `--yes` and what is kept.
